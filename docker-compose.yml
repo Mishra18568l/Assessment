@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: webhook-dispatcher-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: webhook_dispatcher
+      POSTGRES_USER: webhook_user
+      POSTGRES_PASSWORD: webhook_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - webhook_pg_data:/var/lib/postgresql/data
+volumes:
+  webhook_pg_data:

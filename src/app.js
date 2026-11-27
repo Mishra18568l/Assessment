@@ -1,0 +1,12 @@
+const express = require('express');
+const controller = require('./controllers/webhookController');
+const errorHandler = require('./middleware/errorHandler');
+const app = express();
+app.use(express.json({ limit: '256kb' }));
+app.get('/api/webhooks/health', (req, res) => res.json({ status: 'ok' }));
+app.post('/api/webhooks/dispatch', controller.dispatch);
+app.get('/api/webhooks/jobs/:id', controller.getJob);
+app.get('/api/webhooks/jobs/:id/attempts', controller.getAttempts);
+app.use((req, res) => res.status(404).json({ error: 'Route not found' }));
+app.use(errorHandler);
+module.exports = app;

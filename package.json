@@ -1,0 +1,10 @@
+{
+  "name": "distributed-webhook-dispatcher",
+  "version": "1.0.0",
+  "description": "Asynchronous webhook dispatcher with persistent jobs, retries, rate limiting and delivery logs",
+  "main": "src/server.js",
+  "scripts": {"start":"node src/server.js", "dev":"nodemon src/server.js", "test":"node --test"},
+  "engines": {"node": ">=20"},
+  "dependencies": {"dotenv":"^16.4.7", "express":"^4.21.2", "pg":"^8.13.1", "zod":"^3.24.1"},
+  "devDependencies": {"nodemon":"^3.1.9"}
+}
