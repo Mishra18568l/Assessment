@@ -1,89 +1,171 @@
 # Distributed Webhook Dispatcher (Node.js)
 
-A take-home implementation of an asynchronous webhook dispatcher using Node.js, Express and PostgreSQL.
+An asynchronous webhook dispatcher built using Node.js, Express and PostgreSQL. It accepts webhook events, persists jobs, and delivers them asynchronously using a background worker with retry handling and rate limiting.
+
+## Live Deployment
+
+**Public API Base URL:** https://webhook-dispatcher-api-32d7.onrender.com
+
+**Health Check:** https://webhook-dispatcher-api-32d7.onrender.com/api/webhooks/health
 
 ## Features
+
 - `POST /api/webhooks/dispatch` validates and persists an event, then returns `202 Accepted` with a job ID.
-- PostgreSQL-backed queue; the API does not wait for the receiver HTTP call.
-- Background worker with configurable concurrency and polling.
-- Retryable failures (timeouts/network errors, HTTP 429 and HTTP 5xx) retry up to 4 total attempts with 2s, 4s and 8s backoff.
+- PostgreSQL-backed persistent job queue.
+- Asynchronous background worker with configurable concurrency and polling.
+- Retryable failures (timeouts, network errors, HTTP 429 and HTTP 5xx).
+- Up to 4 total delivery attempts with exponential backoff of approximately 2s, 4s and 8s.
 - Per-destination-host in-memory token-bucket rate limiter.
 - Persistent job status and delivery-attempt history.
-- Job lookup, attempts lookup and health endpoint.
-- PostgreSQL atomic job claiming with `FOR UPDATE SKIP LOCKED` to avoid two workers claiming the same row.
+- Job lookup, attempt-history lookup and health endpoint.
+- Atomic job claiming using PostgreSQL `FOR UPDATE SKIP LOCKED`.
 
-## Requirements
+## Technology Stack
+
 - Node.js 20+
-- Docker Desktop (recommended for local PostgreSQL) or a PostgreSQL 15+ database
-- VS Code and Postman (or curl)
+- Express
+- PostgreSQL
+- Docker
+- HTTP client with timeout handling
 
-## Run in VS Code on Windows
-1. Install Node.js LTS (20 or newer) and Docker Desktop.
-2. Extract this project ZIP and open the `distributed-webhook-dispatcher-node` folder in VS Code (`File > Open Folder`).
-3. Open Terminal > New Terminal.
-4. Start PostgreSQL: `docker compose up -d postgres`
-5. Copy `.env.example` to `.env` (PowerShell: `Copy-Item .env.example .env`). The default database URL matches the Docker Compose credentials.
-6. Install packages: `npm install`
-7. Start development mode: `npm run dev` (or `npm start`).
-8. Visit `http://localhost:3000/api/webhooks/health`.
+## API Endpoints
 
-The app creates its tables/indexes automatically at startup from `sql/schema.sql`.
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/webhooks/dispatch` | Submit a webhook job |
+| GET | `/api/webhooks/jobs/:id` | Get job status |
+| GET | `/api/webhooks/jobs/:id/attempts` | Get delivery attempts |
+| GET | `/api/webhooks/health` | Health check |
 
-## API
+## Test the Live API
 
-### Dispatch event
-`POST http://localhost:3000/api/webhooks/dispatch`
+### 1. Health Check
+
+```bash
+curl https://webhook-dispatcher-api-32d7.onrender.com/api/webhooks/health
+```
+
+### 2. Dispatch a Webhook
+
+```bash
+curl -X POST https://webhook-dispatcher-api-32d7.onrender.com/api/webhooks/dispatch \
+-H "Content-Type: application/json" \
+-d '{
+  "destinationUrl": "https://httpbin.org/post",
+  "eventId": "evt_demo_001",
+  "payload": {
+    "event": "user.signup",
+    "userId": "usr_999"
+  }
+}'
+```
+
+Expected response: HTTP `202 Accepted`
 
 ```json
 {
-  "destinationUrl": "https://httpbin.org/post",
-  "eventId": "evt_123456",
-  "payload": { "event": "user.signup", "userId": "usr_999" }
+  "status": "queued",
+  "jobId": "<generated-uuid>"
 }
 ```
 
-Success response: HTTP `202 Accepted`
+### 3. Check Job Status
 
-```json
-{ "status": "queued", "jobId": "<uuid>" }
+Replace `<JOB_ID>` with the ID returned by the dispatch endpoint.
+
+```bash
+curl https://webhook-dispatcher-api-32d7.onrender.com/api/webhooks/jobs/<JOB_ID>
 ```
 
-### Check job
-`GET /api/webhooks/jobs/:id`
+### 4. Check Delivery Attempts
 
-### Get delivery attempts
-`GET /api/webhooks/jobs/:id/attempts`
+```bash
+curl https://webhook-dispatcher-api-32d7.onrender.com/api/webhooks/jobs/<JOB_ID>/attempts
+```
 
-### Health
-`GET /api/webhooks/health`
+## Run Locally
 
-## Test with curl (PowerShell)
+### Requirements
+
+- Node.js 20+
+- Docker Desktop or PostgreSQL 15+
+- VS Code and Postman (or curl)
+
+### Setup
+
+1. Clone the repository.
+2. Open the project folder in VS Code.
+3. Start PostgreSQL:
+
+```bash
+docker compose up -d postgres
+```
+
+4. Create your environment file:
+
 ```powershell
-$body = @{
-  destinationUrl = "https://httpbin.org/post"
-  eventId = "evt_demo_001"
-  payload = @{ event = "user.signup"; userId = "usr_999" }
-} | ConvertTo-Json -Depth 10
-
-$response = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/webhooks/dispatch -ContentType "application/json" -Body $body
-$response
-Invoke-RestMethod -Uri "http://localhost:3000/api/webhooks/jobs/$($response.jobId)"
-Invoke-RestMethod -Uri "http://localhost:3000/api/webhooks/jobs/$($response.jobId)/attempts"
+Copy-Item .env.example .env
 ```
 
-## Configuration
-See `.env.example`: port, PostgreSQL URL, SSL, polling interval, worker concurrency, timeout, max attempts and token-bucket values.
+5. Install dependencies:
+
+```bash
+npm install
+```
+
+6. Start the application:
+
+```bash
+npm run dev
+```
+
+Alternatively:
+
+```bash
+npm start
+```
+
+7. Visit:
+
+`http://localhost:3000/api/webhooks/health`
+
+The application creates its database tables and indexes automatically at startup using `sql/schema.sql`.
 
 ## Architecture
-The Express request handler validates the payload, inserts a `QUEUED` row into PostgreSQL and returns. A separate worker loop claims ready rows atomically using `FOR UPDATE SKIP LOCKED`, sends the HTTP POST and records each attempt. PostgreSQL is the persistent queue and source of truth for job status.
 
-## Important engineering notes / limitations
-- This is an educational take-home, not a hardened production system.
-- The token bucket is in-memory and applies per process; use Redis for a shared multi-instance limiter.
-- URL validation blocks obvious local/private IPv4 hosts, but production SSRF defense must resolve DNS, block all private/link-local/metadata IP ranges, and revalidate redirects to prevent DNS rebinding.
-- Receiver delivery is at-least-once, not exactly-once. The receiver should deduplicate using `eventId` / `X-Webhook-Event-Id`.
-- A production system should add authentication/signature verification, metrics, dead-letter handling, jitter, and integration tests.
-- Use a managed persistent PostgreSQL service for deployment. Do not rely on container-local files for database persistence.
+The Express request handler validates the incoming payload, inserts a `QUEUED` job into PostgreSQL and immediately returns a response.
 
-## Deploy
-Deploy the Node web service from this GitHub repository on a Node-compatible host. Build command: `npm ci`; start command: `npm start`. Configure `DATABASE_URL` with a managed PostgreSQL connection string, `DB_SSL=true` if required, and `PORT` if the host provides it. After deploy, test the live health and dispatch endpoints. Include the actual public base URL in your submission README.
+A separate background worker claims ready jobs atomically using `FOR UPDATE SKIP LOCKED`, sends the HTTP POST request to the destination and records every delivery attempt.
+
+PostgreSQL acts as the persistent queue and source of truth for job status.
+
+## Configuration
+
+See `.env.example` for configuration options, including:
+
+- Server port
+- PostgreSQL connection URL
+- SSL configuration
+- Worker concurrency
+- Polling interval
+- HTTP timeout
+- Maximum attempts
+- Token-bucket rate-limiter settings
+
+## Engineering Considerations and Limitations
+
+- This is an educational take-home implementation, not a fully hardened production system.
+- The token bucket is in-memory and applies per process. Redis would be appropriate for shared rate limiting across multiple instances.
+- URL validation blocks obvious local/private IPv4 hosts. Production SSRF protection should additionally resolve DNS, block private, link-local and metadata IP ranges, and revalidate redirects to prevent DNS rebinding.
+- Delivery is at-least-once, not exactly-once. Receivers should deduplicate using `eventId` or `X-Webhook-Event-Id`.
+- A production implementation should additionally include authentication/signature verification, metrics, dead-letter handling, jitter and integration tests.
+
+## Deployment
+
+The application is deployed on Render with a managed PostgreSQL database.
+
+- Build command: `npm ci`
+- Start command: `npm start`
+- Environment: `DATABASE_URL` configured with the managed PostgreSQL connection string.
+
+**Live URL:** https://webhook-dispatcher-api-32d7.onrender.com
